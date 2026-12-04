@@ -6,57 +6,74 @@ import (
 	"testing"
 )
 
-// stubSource returns fixed transfers or a fixed error, and counts calls.
+// stubSource returns fixed block/transfer data or a fixed error, and counts calls.
 type stubSource struct {
-	trs   []Transfer
-	err   error
-	calls int
+	head        uint64
+	trs         []Transfer
+	blockErr    error
+	transferErr error
+	blockCalls  int
+	logCalls    int
 }
 
-func (s *stubSource) BlockNumber(ctx context.Context) (uint64, error) { return 0, s.err }
+func (s *stubSource) BlockNumber(ctx context.Context) (uint64, error) {
+	s.blockCalls++
+	return s.head, s.blockErr
+}
 
 func (s *stubSource) Transfers(ctx context.Context, from, to uint64) ([]Transfer, error) {
-	s.calls++
-	return s.trs, s.err
+	s.logCalls++
+	return s.trs, s.transferErr
 }
 
 func TestFallbackPrimaryOK(t *testing.T) {
-	primary := &stubSource{trs: []Transfer{{}}}
+	primary := &stubSource{head: 100, trs: []Transfer{{}}}
 	archive := &stubSource{}
 	fallback := NewFallbackSource(primary, archive)
 
+	head, err := fallback.BlockNumber(context.Background())
+	if err != nil || head != 100 {
+		t.Fatalf("BlockNumber = %d, %v; want 100, nil", head, err)
+	}
 	res, err := fallback.Transfers(context.Background(), 0, 10)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("Transfers: %v", err)
 	}
 	if len(res) != 1 {
 		t.Fatalf("expected 1 transfer, got %d", len(res))
 	}
-	if primary.calls != 1 {
-		t.Fatalf("expected primary to be called once, got %d", primary.calls)
+	if primary.blockCalls != 1 || primary.logCalls != 1 {
+		t.Fatalf("primary calls = block:%d logs:%d; want 1 each", primary.blockCalls, primary.logCalls)
 	}
-	if archive.calls != 0 {
-		t.Fatalf("expected archive not to be called, got %d", archive.calls)
+	if archive.blockCalls != 0 || archive.logCalls != 0 {
+		t.Fatalf("archive should not be called on primary success; got block:%d logs:%d", archive.blockCalls, archive.logCalls)
 	}
 }
 
 func TestFallbackArchiveWhenPrimaryFails(t *testing.T) {
-	primary := &stubSource{err: errors.New("primary error")}
-	archive := &stubSource{trs: []Transfer{{}}}
+	primary := &stubSource{blockErr: errors.New("primary block error"), transferErr: errors.New("primary logs error")}
+	archive := &stubSource{head: 99, trs: []Transfer{{}}}
 	fallback := NewFallbackSource(primary, archive)
 
+	head, err := fallback.BlockNumber(context.Background())
+	if err != nil {
+		t.Fatalf("BlockNumber: %v", err)
+	}
+	if head != 99 {
+		t.Fatalf("BlockNumber = %d, want 99", head)
+	}
 	res, err := fallback.Transfers(context.Background(), 0, 10)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("Transfers: %v", err)
 	}
 	if len(res) != 1 {
 		t.Fatalf("expected 1 transfer, got %d", len(res))
 	}
-	if primary.calls != 1 {
-		t.Fatalf("expected primary to be called once, got %d", primary.calls)
+	if primary.blockCalls != 1 || primary.logCalls != 1 {
+		t.Fatalf("primary calls = block:%d logs:%d; want 1 each", primary.blockCalls, primary.logCalls)
 	}
-	if archive.calls != 1 {
-		t.Fatalf("expected archive to be called once, got %d", archive.calls)
+	if archive.blockCalls != 1 || archive.logCalls != 1 {
+		t.Fatalf("archive calls = block:%d logs:%d; want 1 each", archive.blockCalls, archive.logCalls)
 	}
 }
 
@@ -64,37 +81,18 @@ func TestFallbackBothFail(t *testing.T) {
 	errA := errors.New("primary error")
 	errB := errors.New("archive error")
 
-	primary := &stubSource{err: errA}
-	archive := &stubSource{err: errB}
+	primary := &stubSource{blockErr: errA, transferErr: errA}
+	archive := &stubSource{blockErr: errB, transferErr: errB}
 	fallback := NewFallbackSource(primary, archive)
 
-	_, err := fallback.Transfers(context.Background(), 0, 10)
-	if err == nil {
-		t.Fatalf("expected error, got nil")
+	if _, err := fallback.BlockNumber(context.Background()); err == nil {
+		t.Fatal("expected BlockNumber error, got nil")
+	} else if !errors.Is(err, errA) || !errors.Is(err, errB) {
+		t.Fatalf("BlockNumber must preserve both errors, got %v", err)
 	}
-	if primary.calls != 1 {
-		t.Fatalf("expected primary to be called once, got %d", primary.calls)
-	}
-	if archive.calls != 1 {
-		t.Fatalf("expected archive to be called once, got %d", archive.calls)
-	}
-
-	if !errors.Is(err, errA) {
-		t.Fatalf("primary error lost: %v", err)
-	}
-	if !errors.Is(err, errB) {
-		t.Fatalf("archive error lost: %v", err)
-	}
-
-}
-
-// The head always comes from primary: it is never pruned, and asking the
-// archive every poll would cost archive credits.
-func TestFallbackBlockNumberAsksPrimaryOnly(t *testing.T) {
-	primary := &stubSource{}
-	archive := &stubSource{err: errors.New("archive must not be asked")} // asking it fails the test
-
-	if _, err := NewFallbackSource(primary, archive).BlockNumber(context.Background()); err != nil {
-		t.Fatalf("BlockNumber: %v", err)
+	if _, err := fallback.Transfers(context.Background(), 0, 10); err == nil {
+		t.Fatal("expected Transfers error, got nil")
+	} else if !errors.Is(err, errA) || !errors.Is(err, errB) {
+		t.Fatalf("Transfers must preserve both errors, got %v", err)
 	}
 }

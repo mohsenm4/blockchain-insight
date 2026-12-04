@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: blockchain-insight
+  labels:
+    app: blockchain-insight
+spec:
+  type: ClusterIP
+  selector:
+    app: blockchain-insight
+  ports:
+    - name: http
+      port: 5050
+      targetPort: http
+      protocol: TCP

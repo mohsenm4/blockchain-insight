@@ -3,7 +3,8 @@ package api
 import (
 	"context"
 	"errors"
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
 	_ "net/http/pprof" //nolint:gosec // G108: routed only when ENABLE_PPROF=true, see setupRouter
 	"os"
@@ -19,44 +20,70 @@ import (
 )
 
 type Server struct {
-	client  EthClient
-	config  config.Config
-	router  *gin.Engine
-	cach    *cache.Cache
-	sfGroup singleflight.Group
-	ledger  Ledger
-	sender  Sender
-	limiter RateLimiter // nil: /send is not rate limited
+	client   EthClient
+	config   config.Config
+	router   *gin.Engine
+	cach     *cache.Cache
+	sfGroup  singleflight.Group
+	ledger   Ledger
+	sender   Sender
+	limiter  RateLimiter // nil: /send is not rate limited
+	closeRPC func()
 }
 
 const LastBlock = "last_block"
 
-// NewServer asks the node for its chain ID, so it waits for the node (at
-// most config.RPCTimeout) or for ctx.
-func NewServer(ctx context.Context, config config.Config, lg Ledger, limiter RateLimiter) *Server {
-	eth, err := enth.Dial(ctx, config.RPCURL, config.RPCTimeout())
+// NewServer verifies the configured RPC endpoint before starting the API.
+// A mismatched chain ID is rejected so a Sepolia hot wallet cannot sign a
+// transaction against an accidentally configured mainnet endpoint.
+func NewServer(ctx context.Context, cfg config.Config, lg Ledger, limiter RateLimiter) (*Server, error) {
+	eth, err := enth.Dial(ctx, cfg.RPCURL, cfg.RPCTimeout())
 	if err != nil {
-		log.Fatal(err)
+		return nil, fmt.Errorf("dial RPC: %w", err)
 	}
+
+	chainID, err := eth.ChainID(ctx)
+	if err != nil {
+		eth.Close()
+		return nil, fmt.Errorf("read RPC chain ID: %w", err)
+	}
+	if err := cfg.ValidateChainID(chainID); err != nil {
+		eth.Close()
+		return nil, err
+	}
+
+	head, err := eth.BlockNumber(ctx)
+	if err != nil {
+		eth.Close()
+		return nil, fmt.Errorf("read RPC block number: %w", err)
+	}
+	slog.Info("primary RPC connected", "network", cfg.NetworkName, "chain_id", chainID.String(), "head_block", head)
+
 	client := &enth.Client{Eth: eth}
-
-	snd, err := sender.NewERC20Sender(ctx, client.Eth, config.TokenAddress, config.PrivateKey)
+	snd, err := sender.NewERC20Sender(ctx, client.Eth, cfg.TokenAddress, cfg.PrivateKey)
 	if err != nil {
-		log.Fatal(err)
+		eth.Close()
+		return nil, fmt.Errorf("initialize ERC20 sender: %w", err)
 	}
-	cach := cache.New(cache.NoExpiration, 1*time.Hour)
+
 	server := &Server{
-		client:  client,
-		config:  config,
-		cach:    cach,
-		ledger:  lg,
-		sender:  snd,
-		limiter: limiter,
+		client:   client,
+		config:   cfg,
+		cach:     cache.New(cache.NoExpiration, 1*time.Hour),
+		ledger:   lg,
+		sender:   snd,
+		limiter:  limiter,
+		closeRPC: eth.Close,
 	}
-
 	server.setupRouter()
-	return server
+	return server, nil
+}
 
+// Close releases the primary RPC connection opened by NewServer.
+func (s *Server) Close() {
+	if s.closeRPC != nil {
+		s.closeRPC()
+	}
 }
 
 // setupRouter initializes the Gin router and sets up the routes and middleware.
@@ -65,6 +92,8 @@ func (s *Server) setupRouter() {
 	router.Use(SlogLogger(), gin.Recovery())
 	router.Use(gzip.Gzip(gzip.BestSpeed))
 
+	router.GET("/healthz", s.Health)
+	router.GET("/readyz", s.Ready)
 	router.GET("/balance/:address", s.GetAddressBalance)
 	router.GET("/block/:id", s.GetBlockById)
 	router.GET("/last/block", s.Cache(), s.GetLastBlock)

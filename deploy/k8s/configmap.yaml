@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: blockchain-insight-config
+data:
+  NETWORK_NAME: ethereum-sepolia
+  EXPECTED_CHAIN_ID: "11155111"
+  TIMEOUT_SEC: "10"
+  CONFIRMATIONS: "12"
+  FINALITY: "64"
+  SEND_LIMIT: "5"
+  PORT: "5050"

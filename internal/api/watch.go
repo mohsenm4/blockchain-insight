@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -127,6 +128,18 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 			client.Close()
 			return err
 		}
+		archiveChainID, err := archiveClient.ChainID(ctx)
+		if err != nil {
+			archiveClient.Close()
+			client.Close()
+			return fmt.Errorf("read archive RPC chain ID: %w", err)
+		}
+		if err := s.config.ValidateChainID(archiveChainID); err != nil {
+			archiveClient.Close()
+			client.Close()
+			return fmt.Errorf("archive RPC: %w", err)
+		}
+
 		archiveToken, err := erc20.NewERC20(common.HexToAddress(sepoliaUSDC), archiveClient)
 		if err != nil {
 			archiveClient.Close()
@@ -134,7 +147,7 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 			return err
 		}
 		src = watch.NewFallbackSource(src, watch.NewERC20Source(archiveClient, archiveToken))
-		slog.Info("archive RPC enabled")
+		slog.Info("archive RPC enabled", "chain_id", archiveChainID.String())
 	}
 
 	closeClients := func() {

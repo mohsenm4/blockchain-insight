@@ -1,11 +1,15 @@
 IMAGE_NAME := blockchain-insight
-ENV_FILE := $(PWD)/app.env
 
+# Build the API image (the Dockerfile also contains a separate migration target).
 docker-build:
-	docker build -t $(IMAGE_NAME):latest .
+	docker build -f dockerfile --target runtime -t $(IMAGE_NAME):latest .
 
+# Start the complete local stack; Compose applies migrations before starting the API.
 docker-run:
-	docker run -p 5050:5050 -v $(ENV_FILE):/app/app.env $(IMAGE_NAME):latest
+	docker compose up --build
 
 docker-stop:
-	docker ps -q --filter ancestor=$(IMAGE_NAME) | xargs -r docker stop	
+	docker compose down
+
+docker-logs:
+	docker compose logs -f blockchain

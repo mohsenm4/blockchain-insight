@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/mohsenm4/blockchain-insight/internal/logging"
 	"log/slog"
+
+	"github.com/mohsenm4/blockchain-insight/internal/logging"
 )
 
 // FallbackSource reads from primary, and asks archive when primary fails
-// (for example: a public node that pruned old blocks).
+// (for example: a public node that pruned old blocks or became unavailable).
 type FallbackSource struct {
 	primary, archive Source
 }
@@ -19,7 +20,19 @@ func NewFallbackSource(primary, archive Source) FallbackSource {
 }
 
 func (s FallbackSource) BlockNumber(ctx context.Context) (uint64, error) {
-	return s.primary.BlockNumber(ctx)
+	head, err := s.primary.BlockNumber(ctx)
+	if err == nil {
+		return head, nil
+	}
+	slog.Warn("primary RPC failed for block number; trying archive RPC", "err", logging.SafeError(err))
+	archiveHead, archiveErr := s.archive.BlockNumber(ctx)
+	if archiveErr != nil {
+		return 0, errors.Join(
+			fmt.Errorf("primary: %w", err),
+			fmt.Errorf("archive: %w", archiveErr),
+		)
+	}
+	return archiveHead, nil
 }
 
 func (s FallbackSource) Transfers(ctx context.Context, from, to uint64) ([]Transfer, error) {
@@ -27,7 +40,7 @@ func (s FallbackSource) Transfers(ctx context.Context, from, to uint64) ([]Trans
 	if err == nil {
 		return res, nil
 	}
-	slog.Warn("primary failed", "from", from, "to", to, "err", logging.SafeError(err))
+	slog.Warn("primary RPC failed for transfer logs; trying archive RPC", "from", from, "to", to, "err", logging.SafeError(err))
 
 	archiveRes, archiveErr := s.archive.Transfers(ctx, from, to)
 	if archiveErr != nil {

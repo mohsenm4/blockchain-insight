@@ -81,6 +81,11 @@ func New(pool *pgxpool.Pool) *Ledger {
 	return &Ledger{pool: pool}
 }
 
+// Ping verifies that the database pool can reach Postgres.
+func (l *Ledger) Ping(ctx context.Context) error {
+	return l.pool.Ping(ctx)
+}
+
 // dbtx is what pgxpool.Pool and pgx.Tx have in common, so a query can run
 // inside or outside a transaction.
 type dbtx interface {

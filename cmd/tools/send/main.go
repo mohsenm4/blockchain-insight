@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/mohsenm4/blockchain-insight/internal/logging"
 	"log"
 	"math/big"
 	"os"
@@ -14,9 +13,10 @@ import (
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/mohsenm4/blockchain-insight/config"
 	"github.com/mohsenm4/blockchain-insight/internal/contracts/erc20"
+	"github.com/mohsenm4/blockchain-insight/internal/enth"
+	"github.com/mohsenm4/blockchain-insight/internal/logging"
 )
 
 func main() {
@@ -28,7 +28,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	client, err := ethclient.DialContext(ctx, cfg.RPCURL)
+	client, err := enth.Dial(ctx, cfg.RPCURL, cfg.RPCTimeout())
 	if err != nil {
 		log.Fatalf("dial RPC: %v", logging.SafeError(err))
 	}
@@ -37,6 +37,9 @@ func main() {
 	chainID, err := client.ChainID(ctx)
 	if err != nil {
 		log.Fatalf("get chain ID: %v", logging.SafeError(err))
+	}
+	if err := cfg.ValidateChainID(chainID); err != nil {
+		log.Fatalf("validate RPC network: %v", logging.SafeError(err))
 	}
 
 	prv := strings.TrimPrefix(cfg.PrivateKey, "0x")

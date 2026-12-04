@@ -1,22 +1,46 @@
+# Local development stack. Ethereum RPC is provided by an external Sepolia
+# endpoint; this stack deliberately does not run a local Geth node.
 services:
-
   blockchain:
-    build: .
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+    build:
+      context: .
+      dockerfile: dockerfile
+      target: runtime
+    env_file:
+      - ./app.env
     environment:
       DATABASE_URL: postgres://insight:insight@postgres:5432/ledger?sslmode=disable
       REDIS_URL: redis://redis:6379/0
+      PORT: "5050"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     ports:
-      - "5050:5050"
-    volumes:
-      - ./app.env:/app/app.env:ro
+      - "${HOST_PORT:-5050}:5050"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:5050/readyz || exit 1"]
+      interval: 15s
+      timeout: 35s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  migrate:
+    build:
+      context: .
+      dockerfile: dockerfile
+      target: migrator
+    command:
+      - postgres
+      - postgres://insight:insight@postgres:5432/ledger?sslmode=disable
+      - up
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
   postgres:
-    image: postgres:16
+    image: postgres:16-alpine
     environment:
       POSTGRES_USER: insight
       POSTGRES_PASSWORD: insight
@@ -30,6 +54,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
 
   redis:
     image: redis:7-alpine
@@ -40,6 +65,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
 
 volumes:
   pgdata:

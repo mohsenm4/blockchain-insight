@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -77,7 +78,12 @@ func main() {
 	}
 
 	lg := ledger.New(pool)
-	server := api.NewServer(ctx, cfg, lg, limiter)
+	server, err := api.NewServer(ctx, cfg, lg, limiter)
+	if err != nil {
+		slog.Error("initialize API server", "err", logging.SafeError(err))
+		os.Exit(1)
+	}
+	defer server.Close()
 
 	if err := server.StartWatcher(ctx); err != nil {
 		slog.Error("start watcher", "err", logging.SafeError(err))
@@ -107,10 +113,9 @@ func main() {
 		}
 	}()
 
-	// TODO: Make the server port configurable via environment variable or config file
-	port := ":5050"
-	slog.Info("server starting", "addr", port, "env", env)
-	if err := server.Start(ctx, port); err != nil {
+	addr := ":" + strconv.Itoa(cfg.Port)
+	slog.Info("server starting", "addr", addr, "env", env)
+	if err := server.Start(ctx, addr); err != nil {
 		slog.Error("server exited", "err", logging.SafeError(err))
 		os.Exit(1)
 	}

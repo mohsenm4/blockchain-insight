@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blockchain-insight
+  labels:
+    app: blockchain-insight
+spec:
+  # The API process also runs watcher/confirmation workers. Keep one replica
+  # and avoid overlapping pods until those workers have leader election/locks.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: blockchain-insight
+  template:
+    metadata:
+      labels:
+        app: blockchain-insight
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: blockchain-insight
+          image: blockchain-insight:latest # replace with your registry image in production
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 5050
+              protocol: TCP
+          env:
+            - name: APP_ENV
+              value: production
+          envFrom:
+            - configMapRef:
+                name: blockchain-insight-config
+            - secretRef:
+                name: blockchain-insight-secrets
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi

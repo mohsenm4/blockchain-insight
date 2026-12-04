@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/mohsenm4/blockchain-insight/internal/logging"
 	"log"
 	"os"
 	"os/signal"
@@ -11,33 +10,37 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/ethclient"
-
 	"github.com/mohsenm4/blockchain-insight/config"
 	"github.com/mohsenm4/blockchain-insight/internal/contracts/erc20"
+	"github.com/mohsenm4/blockchain-insight/internal/enth"
+	"github.com/mohsenm4/blockchain-insight/internal/logging"
 	"github.com/mohsenm4/blockchain-insight/internal/watch"
-)
-
-const (
-	sepoliaRPC = "https://ethereum-sepolia-rpc.publicnode.com"
 )
 
 func main() {
 
-	config, err := config.LoadConfig("../../")
+	cfg, err := config.LoadConfig("../../")
 	if err != nil {
 		log.Fatal(logging.SafeError(err))
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	client, err := ethclient.DialContext(ctx, sepoliaRPC)
+	client, err := enth.Dial(ctx, cfg.RPCURL, cfg.RPCTimeout())
 	if err != nil {
 		log.Fatal(logging.SafeError(err))
 	}
 	defer client.Close()
 
-	token, err := erc20.NewERC20(common.HexToAddress(config.TokenAddress), client)
+	chainID, err := client.ChainID(ctx)
+	if err != nil {
+		log.Fatal(logging.SafeError(err))
+	}
+	if err := cfg.ValidateChainID(chainID); err != nil {
+		log.Fatal(logging.SafeError(err))
+	}
+
+	token, err := erc20.NewERC20(common.HexToAddress(cfg.TokenAddress), client)
 	if err != nil {
 		log.Fatal(logging.SafeError(err))
 	}

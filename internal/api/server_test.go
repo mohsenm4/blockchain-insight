@@ -67,3 +67,31 @@ func TestCacheMiddleware_Miss(t *testing.T) {
 func TestCacheMiddleware_Expire(t *testing.T) {
 	t.Skip("expire path falls through to GetLastBlock handler → same BlockByNumber trap")
 }
+
+func TestHealthEndpoints(t *testing.T) {
+	s := &Server{}
+	s.setupRouter()
+
+	liveness := httptest.NewRecorder()
+	s.router.ServeHTTP(liveness, httptest.NewRequest("GET", "/healthz", nil))
+	if liveness.Code != 200 {
+		t.Fatalf("/healthz status = %d, want 200", liveness.Code)
+	}
+
+	readiness := httptest.NewRecorder()
+	s.router.ServeHTTP(readiness, httptest.NewRequest("GET", "/readyz", nil))
+	if readiness.Code != 503 {
+		t.Fatalf("/readyz without RPC client status = %d, want 503", readiness.Code)
+	}
+}
+
+func TestReadyWhenRPCResponds(t *testing.T) {
+	s := &Server{client: &fakeClient{lastBlockNumber: 123}}
+	s.setupRouter()
+
+	rec := httptest.NewRecorder()
+	s.router.ServeHTTP(rec, httptest.NewRequest("GET", "/readyz", nil))
+	if rec.Code != 200 {
+		t.Fatalf("/readyz status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+}

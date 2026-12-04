@@ -5,3 +5,9 @@ launch.json
 cover.out
 *.prof
 app.env
+
+# Kubernetes credentials
+/deploy/k8s/secret.yaml
+
+# macOS metadata
+.DS_Store

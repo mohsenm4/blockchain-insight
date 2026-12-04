@@ -1,8 +1,12 @@
-# Security
+# Secrets and local environment files
 .env
 .env.local
+.env.*
+*.env
+app.env
 *.pem
 *.key
+deploy/k8s/secret.yaml
 
 # VCS
 .git
@@ -10,20 +14,22 @@
 .gitattributes
 .github/
 
-# IDE
+# IDE and local metadata
 .idea/
 .vscode/
 *.swp
 .DS_Store
 
-# Test & build artifacts
+# Test and build artifacts
+__debug_bin*
 *.test
 coverage.out
 cover.out
+*.prof
 server
 main
 bin/
 
-# Docker
-Dockerfile
+# Build files are read by Docker from the host, not needed in the context.
+dockerfile
 .dockerignore

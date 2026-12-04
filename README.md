@@ -57,52 +57,84 @@ CI checks that `go.mod` is tidy, builds and vets with and without the `swagger` 
 | GET    | `/watch/:address/transfers` | Deposits recorded for an address, from Postgres. A reversed one shows `reversed` or `needs_review`. |
 | POST   | `/send`                     | Send tokens: `{"user_id", "idempotency_key", "to", "amount"}`. Same key never signs a second tx (it may resend the first one if its state is unknown); 409 while in progress, 422 if reused for a different request or if the balance is too low, 429 over the rate limit. |
 | GET    | `/tx/:hash`                 | Status of a sent transaction.                                               |
+| GET    | `/healthz`                  | Liveness probe; returns 200 while the HTTP process is alive.                |
+| GET    | `/readyz`                   | Readiness probe; checks the configured RPC endpoint and Postgres.           |
 | GET    | `/swagger/*`                | Swagger UI for the API (only with the `swagger` build tag).                 |
 | GET    | `/debug/pprof/*`            | Go profiling (only when `ENABLE_PPROF=true`).                               |
 
 ## Requirements
 
-- Go 1.25 or newer
-- Postgres 16 (`docker-compose.yml` has one) and [goose](https://github.com/pressly/goose) for the migrations
-- Redis 7, for the `/send` rate limit (`docker-compose.yml` has one). Optional: without `REDIS_URL` there is no rate limit.
-- An Ethereum **Sepolia** JSON-RPC endpoint (the watcher follows Sepolia USDC)
-- A Sepolia hot wallet with test ETH and tokens, for `/send`
+- Go 1.26 or newer
+- Postgres 16 and Redis 7 (both included in the local Docker Compose stack)
+- [goose](https://github.com/pressly/goose) only when running the API directly on the host; Compose builds and runs its own one-shot migration service
+- An external Ethereum **Sepolia** JSON-RPC endpoint; no local Geth node is required
+- A Sepolia hot wallet with test ETH and Sepolia USDC, for `/send`
 
 ## Configuration
 
-The server reads `app.env` from the project root (the file must exist). An environment variable with the same name overrides a key from the file — this is how Docker Compose points `DATABASE_URL` at the `postgres` container and `REDIS_URL` at the `redis` one.
+The server reads `app.env` from the project root when it exists. Environment variables override values in that file. The file is optional when all required settings are provided through environment variables, which is useful for containers and Kubernetes.
 
 ```bash
 cp app.env.example app.env
+# Edit app.env and set PRIVATE_KEY and your RPC provider URL before starting.
 ```
 
-| Key               | Required   | What it is                                                                       |
-|-------------------|------------|----------------------------------------------------------------------------------|
-| `RPC_URL`         | yes        | Sepolia JSON-RPC endpoint                                                        |
-| `PRIVATE_KEY`     | yes        | Hex private key of the hot wallet that signs withdrawals. **Testnet only.**      |
-| `DATABASE_URL`    | yes        | Postgres connection string                                                       |
-| `TOKEN_ADDRESS`   | for `/send`| The ERC20 contract that `/send` transfers                                        |
-| `ARCHIVE_RPC_URL` | no         | Archive node, asked only when `RPC_URL` fails (for example, pruned old blocks)   |
-| `TIMEOUT_SEC`     | no         | Seconds one RPC call may take (default 10). A node that takes the request and never answers gives an error after it, so the watcher and the trackers log it and retry (the watcher also asks the archive node), instead of waiting forever |
-| `CONFIRMATIONS`   | no         | Blocks on top of a deposit before it is confirmed (default 12)                   |
-| `FINALITY`        | no         | Blocks after which a credited deposit is no longer checked for a reorg (default 64) |
-| `REDIS_URL`       | no         | Redis for the `/send` rate limit, e.g. `redis://localhost:6380/0`. Unset: no rate limit. A bad URL stops the server; Redis down, at start or later, does not: `POST /send` answers 503 until it is back. |
-| `SEND_LIMIT`      | no         | `POST /send` requests per user per minute (default 5)                            |
+| Key | Required | What it is |
+|---|---|---|
+| `RPC_URL` | yes | Primary Sepolia JSON-RPC endpoint (HTTP or HTTPS). |
+| `ARCHIVE_RPC_URL` | no | Backup Sepolia endpoint. The watcher tries it only if the primary fails for block-head or transfer-log reads. It must be on the same chain. |
+| `EXPECTED_CHAIN_ID` | no | Expected network chain ID (default `11155111`, Sepolia). Startup fails if the primary or backup endpoint reports a different chain. |
+| `NETWORK_NAME` | no | Human-readable network name for startup logs (default `ethereum-sepolia`). |
+| `PRIVATE_KEY` | yes | Hex private key of the Sepolia hot wallet that signs withdrawals. **Testnet only.** |
+| `DATABASE_URL` | yes | Postgres connection string. |
+| `TOKEN_ADDRESS` | yes | Sepolia USDC ERC20 contract address used by `/send`; the watcher currently monitors the same hard-coded Sepolia USDC contract. |
+| `TIMEOUT_SEC` | no | Maximum duration for one RPC call (default 10 seconds). |
+| `CONFIRMATIONS` | no | Blocks on top of a deposit before it is confirmed (default 12). |
+| `FINALITY` | no | Blocks after which a credited deposit is no longer checked for a reorg (default 64; must be at least `CONFIRMATIONS`). |
+| `REDIS_URL` | no | Redis for the `/send` rate limit, e.g. `redis://localhost:6380/0`. Unset: no rate limit. Redis unavailable: `/send` answers 503. |
+| `SEND_LIMIT` | no | `POST /send` requests per user per minute (default 5). |
+| `PORT` | no | HTTP listen port (default `5050`). |
 
-Two settings are read only from the environment, not from `app.env`:
+Two settings are read only from the process environment, not from `app.env`:
 
 - `APP_ENV=production` — JSON logs at Info level. Anything else: text logs at Debug level, with source lines.
 - `ENABLE_PPROF=true` — mounts `/debug/pprof/`.
 
-## Run
+## Run locally
+
+For a host-run Go process, start Postgres and Redis, apply migrations, then start the API:
 
 ```bash
-docker compose up -d postgres
+cp app.env.example app.env
+# Edit app.env: set PRIVATE_KEY and a real Sepolia RPC provider URL.
+docker compose up -d postgres redis
 goose -dir migrations postgres "postgres://insight:insight@localhost:5433/ledger?sslmode=disable" up
 go run ./cmd
 ```
 
-The server listens on `:5050`. The watcher and the confirmation tracker start with it.
+The server listens on `:5050` by default (or the configured `PORT`). On startup it checks the primary RPC chain ID and latest block number. The expected chain ID defaults to Sepolia (`11155111`), so a mainnet or wrong-network endpoint is rejected before the sender is initialized.
+
+## Run the full local stack with Docker Compose
+
+The Compose stack contains the API, Postgres, Redis, and a one-shot Goose migration service. It deliberately does **not** run Geth; the application connects to an external Sepolia RPC provider configured in `app.env`.
+
+```bash
+cp app.env.example app.env
+# Edit app.env and set PRIVATE_KEY plus a valid Sepolia RPC URL.
+docker compose up --build
+```
+
+Compose waits for Postgres to become healthy, applies database migrations, and then starts the API. Redis starts alongside the stack but is not a startup/readiness gate: the API can serve reads and watch deposits while `/send` fails closed if Redis is unavailable. The API container's readiness check uses `/readyz`. Stop the stack with:
+
+```bash
+docker compose down
+```
+
+Postgres data survives `docker compose down` in the `pgdata` volume. Use `docker compose down -v` only when you intend to delete the local database.
+
+## Kubernetes example
+
+A sample API Deployment, Service, ConfigMap, and secret template live in [`deploy/k8s/`](deploy/k8s/). The example expects externally managed Postgres and Redis plus an external Sepolia RPC provider; it does not deploy Geth. Follow [`deploy/k8s/README.md`](deploy/k8s/README.md) and never commit the filled-in Secret manifest.
 
 Example:
 
@@ -128,31 +160,7 @@ go run -tags swagger ./cmd
 go run ./cmd
 ```
 
-## Run with Docker
-
-Requires Docker and Docker Compose.
-
-1. Create `app.env` and fill in `RPC_URL`, `PRIVATE_KEY` and `TOKEN_ADDRESS` (see [Configuration](#configuration)).
-2. Start Postgres and run the migrations (Compose does not run them):
-
-   ```bash
-   docker compose up -d postgres
-   goose -dir migrations postgres "postgres://insight:insight@localhost:5433/ledger?sslmode=disable" up
-   ```
-
-3. Build and start the server:
-
-   ```bash
-   docker compose up --build
-   ```
-
-The server listens on `http://localhost:5050`. To stop:
-
-```bash
-docker compose down
-```
-
-The `Makefile` also exposes `make docker-build`, `make docker-run`, and `make docker-stop` for running the image without Compose.
+The `Makefile` also exposes `make docker-build`, `make docker-run`, and `make docker-stop` for running the image without Compose. Those direct Docker targets expect an `app.env` file on the host.
 
 ## Database
 
@@ -235,9 +243,9 @@ migrations/          goose SQL migrations
 
 - Withdrawals: detect a dropped tx (never mined, and its nonce taken by another tx). Now it stays `broadcast`.
 - Redis: a lock for the withdrawal worker
-- An own Sepolia node (snap sync) with Prometheus and Grafana; this service uses it, with a fallback
+- Optional self-hosted Sepolia node (snap sync) with Prometheus and Grafana; current deployments use external Sepolia RPC providers
 - The watched token (Sepolia USDC) from config instead of code
-- Docker Compose with everything: app, Postgres, Redis, node
+- Production Kubernetes manifests and managed Postgres/Redis integration
 
 ## License
 
