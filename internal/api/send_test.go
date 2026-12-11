@@ -27,6 +27,7 @@ type fakeSender struct {
 	to                           common.Address
 	amount                       *big.Int
 	tx                           *types.Transaction
+	broadcastHashes              []common.Hash
 }
 
 func (f *fakeSender) Sign(ctx context.Context, to common.Address, amount *big.Int) (*types.Transaction, error) {
@@ -42,6 +43,7 @@ func (f *fakeSender) Sign(ctx context.Context, to common.Address, amount *big.In
 
 func (f *fakeSender) Broadcast(ctx context.Context, tx *types.Transaction) error {
 	f.sends++
+	f.broadcastHashes = append(f.broadcastHashes, tx.Hash())
 	if f.sends <= len(f.sendErrs) {
 		return f.sendErrs[f.sends-1]
 	}
@@ -272,6 +274,9 @@ func TestPostSendStateUnknownThenRetry(t *testing.T) {
 	}
 	if f.signs != 1 || f.sends != 2 {
 		t.Errorf("signs, sends = %d, %d, want 1, 2 (same tx resent)", f.signs, f.sends)
+	}
+	if len(f.broadcastHashes) != 2 || f.broadcastHashes[0] != f.broadcastHashes[1] {
+		t.Errorf("broadcast hashes = %v, want the exact same signed transaction on retry", f.broadcastHashes)
 	}
 	if got := lg.withdrawals[0]; got.Status != "broadcast" {
 		t.Errorf("row status = %s, want broadcast", got.Status)

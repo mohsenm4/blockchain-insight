@@ -168,7 +168,7 @@ The ledger runs on Postgres 16 from `docker-compose.yml`. Data lives in the name
 
 The host port is **5433**, not 5432, so it does not clash with a local Postgres install.
 
-Tables: `deposits`, `deposit_addresses`, `watcher_cursor`, `withdrawals`, `balances`, `deposit_reversals`. The design, the state machines and the reasons are in [docs/ledger-schema.md](docs/ledger-schema.md).
+Tables: `deposits`, `deposit_addresses`, `watcher_cursor`, `withdrawals`, `balances`, `deposit_reversals`. The design, the state machines and the reasons are in [docs/ledger-schema.md](docs/ledger-schema.md). The withdrawal retry guarantees and failure cases are explained in [docs/exactly-once-business-effects.md](docs/exactly-once-business-effects.md).
 
 Migrations live in `migrations/` and run with [goose](https://github.com/pressly/goose):
 
